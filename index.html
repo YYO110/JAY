@@ -1,0 +1,582 @@
+import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
+import { 
+  FileText, Plus, Trash2, Download, Folder, X, Upload,
+  ExternalLink, Search, Sparkles, BrainCircuit, Type, Pencil, Check, Copy,
+  Image as ImageIcon, Film, Music, FileCode, File as FileIcon, Tag, ChevronRight, Clock,
+  Undo2, AlertCircle
+} from 'lucide-react';
+import { motion, AnimatePresence, LayoutGroup, useSpring, useMotionValue } from 'framer-motion';
+
+// --- 配置与数据库 ---
+const DB_NAME = 'FlexiStore_Ultra_AI_V4';
+const DB_VERSION = 1;
+const STORE_FILES = 'files';
+const STORE_CATS = 'categories';
+
+const springConfig = { damping: 25, stiffness: 300, mass: 0.5 };
+
+// 动画变体定义
+const modalVariants = {
+  hidden: { opacity: 0, scale: 0.9, y: 20 },
+  visible: { opacity: 1, scale: 1, y: 0 },
+  exit: { opacity: 0, scale: 0.95, y: 10 }
+};
+
+const PremiumLogo = ({ colorData, size = 44 }) => {
+  return (
+    <motion.div className="relative shrink-0" style={{ width: size, height: size }} whileHover={{ scale: 1.05 }}>
+      <svg width={size} height={size} viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="logoGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor={colorData.main} />
+            <stop offset="100%" stopColor={colorData.secondary} />
+          </linearGradient>
+          <filter id="logoGlow" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="3" result="blur" />
+            <feComposite in="SourceGraphic" in2="blur" operator="over" />
+          </filter>
+        </defs>
+        <motion.path
+          d="M20 30C20 18.9543 28.9543 10 40 10H70C81.0457 10 90 18.9543 90 30V60C90 71.0457 81.0457 80 70 80H40C28.9543 80 20 71.0457 20 60V30Z"
+          fill={colorData.main} fillOpacity="0.1"
+          animate={{ d: ["M20 30C20 18.9543 28.9543 10 40 10H70C81.0457 10 90 18.9543 90 30V60C90 71.0457 81.0457 80 70 80H40C28.9543 80 20 71.0457 20 60V30Z", "M25 25C25 13.9543 33.9543 5 45 5H75C86.0457 5 95 13.9543 95 25V55C95 66.0457 86.0457 75 75 75H45C33.9543 75 25 66.0457 25 55V25Z"] }}
+          transition={{ duration: 4, repeat: Infinity, repeatType: "mirror" }}
+        />
+        <rect x="15" y="25" width="55" height="60" rx="12" fill="url(#logoGradient)" filter="url(#logoGlow)" />
+        <rect x="30" y="15" width="55" height="60" rx="12" fill="white" fillOpacity="0.2" style={{ backdropFilter: 'blur(4px)' }} stroke="white" strokeOpacity="0.3" strokeWidth="1.5" />
+        <motion.path d="M45 40L65 40M45 50L60 50M45 60L55 60" stroke="white" strokeWidth="4" strokeLinecap="round" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.5, repeat: Infinity, repeatDelay: 2 }} />
+      </svg>
+    </motion.div>
+  );
+};
+
+const formatExactTime = (timestamp) => {
+  if (!timestamp) return '';
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+};
+
+const generateColorFromName = (name) => {
+  if (!name || name === '全部' || name === '回收站') return { main: '#475569', secondary: '#94a3b8', light: '#f1f5f9', border: '#e2e8f0', text: '#1e293b', glow: 'rgba(71, 85, 105, 0.2)', liquid: 'linear-gradient(135deg, #64748b, #475569)' };
+  let hash = 2166136261;
+  for (let i = 0; i < name.length; i++) { hash ^= name.charCodeAt(i); hash = Math.imul(hash, 16777619); }
+  hash = Math.abs(hash);
+  const GOLDEN_RATIO_CONJUGATE = 0.618033988749895;
+  let h = (hash * GOLDEN_RATIO_CONJUGATE * 360) % 360;
+  const s = 75 + (hash % 10); const l = 55 + (hash % 5);
+  const main = `hsl(${h}, ${s}%, ${l}%)`;
+  const secondary = `hsl(${(h + 30) % 360}, ${s + 10}%, ${l + 5}%)`;
+  return { h, main, secondary, light: `hsl(${h}, ${s}%, 98%)`, border: `hsl(${h}, ${s}%, 88%)`, text: `hsl(${h}, ${s}%, 15%)`, glow: `hsla(${h}, ${s}%, ${l}%, 0.4)`, liquid: `linear-gradient(135deg, ${main} 0%, ${secondary} 100%)` };
+};
+
+const FluidIndicator = ({ colorData }) => (
+  <div className="absolute left-5 top-1/2 -translate-y-1/2 w-1.5 h-10 rounded-full overflow-hidden" style={{ background: colorData.liquid, boxShadow: `0 0 12px ${colorData.glow}` }}>
+    <div className="absolute inset-0 bg-white/20 z-10" />
+    <motion.div animate={{ y: ["-100%", "200%"] }} transition={{ duration: 2, repeat: Infinity, ease: "linear" }} className="absolute inset-x-0 h-10 blur-sm z-20" style={{ background: "linear-gradient(to bottom, transparent, rgba(255,255,255,0.8), transparent)" }} />
+  </div>
+);
+
+const CategoryAvatar = ({ name, isActive, isHovered }) => {
+  const colors = useMemo(() => generateColorFromName(name), [name]);
+  return (
+    <div className="relative w-8 h-8 shrink-0">
+      <motion.div className="absolute inset-0 rounded-[10px] overflow-hidden" animate={{ rotate: isHovered ? [0, 360] : 0, scale: isHovered ? 1.1 : 1 }} transition={{ rotate: { duration: 6, repeat: Infinity, ease: "linear" } }} style={{ background: name === '回收站' ? '#ef4444' : `linear-gradient(135deg, ${colors.main}, ${colors.secondary})`, boxShadow: `0 4px 10px -2px ${colors.glow}` }} />
+      <div className="absolute inset-[1.5px] rounded-[8.5px] bg-white/20 backdrop-blur-[4px] border border-white/40 flex items-center justify-center overflow-hidden">
+        <span className="text-white text-[11px] font-black drop-shadow-md select-none relative z-10">
+            {name === '全部' ? <FileText size={14} /> : (name === '回收站' ? <Trash2 size={14}/> : name.charAt(0).toUpperCase())}
+        </span>
+      </div>
+    </div>
+  );
+};
+
+const DragFollower = ({ activeDragFile, mousePos }) => {
+  const springX = useSpring(useMotionValue(0), springConfig);
+  const springY = useSpring(useMotionValue(0), springConfig);
+  useEffect(() => { if (activeDragFile) { springX.set(mousePos.x); springY.set(mousePos.y); } }, [mousePos, activeDragFile]);
+  if (!activeDragFile || !mousePos.x) return null;
+  return (
+    <motion.div className="fixed pointer-events-none z-[9999] flex items-center gap-3 px-4 py-2 bg-white/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-indigo-100/50" style={{ x: springX, y: springY, left: 15, top: 15 }}>
+      <div className="w-9 h-9 rounded-xl bg-slate-900 flex items-center justify-center text-white shadow-lg"><FileIcon size={18} /></div>
+      <div className="flex flex-col pr-2"><span className="max-w-[140px] truncate text-sm font-black text-slate-800">{activeDragFile.name}</span><span className="text-[10px] text-indigo-500 font-bold uppercase">移动中...</span></div>
+    </motion.div>
+  );
+};
+
+const initDB = () => new Promise((resolve, reject) => {
+  const request = indexedDB.open(DB_NAME, DB_VERSION);
+  request.onupgradeneeded = (e) => {
+    const db = e.target.result;
+    if (!db.objectStoreNames.contains(STORE_FILES)) db.createObjectStore(STORE_FILES, { keyPath: 'id' });
+    if (!db.objectStoreNames.contains(STORE_CATS)) db.createObjectStore(STORE_CATS, { keyPath: 'id' });
+  };
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+
+const getFileTypeInfo = (fileName) => {
+  const ext = fileName.split('.').pop().toLowerCase();
+  const imageExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'];
+  const videoExts = ['mp4', 'webm', 'ogg'];
+  const audioExts = ['mp3', 'wav', 'm4a'];
+  const codeExts = ['js', 'jsx', 'ts', 'tsx', 'html', 'css', 'py', 'json', 'cpp', 'java', 'md'];
+  if (imageExts.includes(ext)) return { type: 'image', icon: ImageIcon, color: 'text-rose-500' };
+  if (videoExts.includes(ext)) return { type: 'video', icon: Film, color: 'text-amber-500' };
+  if (audioExts.includes(ext)) return { type: 'audio', icon: Music, color: 'text-violet-500' };
+  if (codeExts.includes(ext)) return { type: 'code', icon: FileCode, color: 'text-indigo-500' };
+  return { type: 'file', icon: FileIcon, color: 'text-slate-400' };
+};
+
+const ActionBtn = ({ onClick, icon: Icon, colorClass, size = 18 }) => (
+  <motion.button whileHover={{ scale: 1.15 }} whileTap={{ scale: 0.9 }} onClick={(e) => { e.stopPropagation(); onClick(); }} className={`p-2 rounded-xl transition-all duration-300 flex items-center justify-center ${colorClass}`}><Icon size={size} /></motion.button>
+);
+
+const ScrollingText = ({ text, isHovered, className = "", fontSize = "14px" }) => {
+  const containerRef = useRef(null); const textRef = useRef(null);
+  const [shouldScroll, setShouldScroll] = useState(false); const [scrollWidth, setScrollWidth] = useState(0);
+  useLayoutEffect(() => {
+    const checkOverflow = () => { if (containerRef.current && textRef.current) { const cw = containerRef.current.getBoundingClientRect().width; const sw = textRef.current.scrollWidth; setShouldScroll(sw > cw + 2); setScrollWidth(sw - cw); } };
+    checkOverflow(); const obs = new ResizeObserver(checkOverflow); if (containerRef.current) obs.observe(containerRef.current); return () => obs.disconnect();
+  }, [text]);
+  return (
+    <div ref={containerRef} className={`relative overflow-hidden flex items-center min-w-0 ${className}`} style={{ maskImage: (shouldScroll && isHovered) ? 'linear-gradient(to right, transparent 0%, black 10%, black 90%, transparent 100%)' : 'none' }}>
+      <motion.div ref={textRef} animate={isHovered && shouldScroll ? { x: [0, -(scrollWidth + 30), 0] } : { x: 0 }} transition={isHovered && shouldScroll ? { duration: Math.max(4, scrollWidth / 25), repeat: Infinity, ease: "easeInOut", repeatDelay: 1.5 } : { duration: 0.3 }} className="whitespace-nowrap font-black inline-block text-slate-800" style={{ fontSize }}>{text}</motion.div>
+    </div>
+  );
+};
+
+const App = () => {
+  const [categories, setCategories] = useState([]);
+  const [files, setFiles] = useState([]);
+  const [activeCategory, setActiveCategory] = useState('全部');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isAddingCategory, setIsAddingCategory] = useState(false);
+  const [viewingFile, setViewingFile] = useState(null); 
+  const [newCatName, setNewCatName] = useState('');
+  const [notification, setNotification] = useState(null);
+  const [db, setDb] = useState(null);
+  const [editingFileId, setEditingFileId] = useState(null);
+  const [editFileName, setEditFileName] = useState('');
+  const [editingCatId, setEditingCatId] = useState(null);
+  const [editCatName, setEditCatName] = useState('');
+  const [hoveredCatId, setHoveredCatId] = useState(null);
+  const [hoveredFileId, setHoveredFileId] = useState(null);
+  const [dragState, setDragState] = useState({ type: null, id: null });
+  const [dropTargetCat, setDropTargetCat] = useState(null);
+  const [dropTargetFile, setDropTargetFile] = useState(null);
+  const [hasCopied, setHasCopied] = useState(false);
+  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+  
+  // 新增状态：确认删除弹窗
+  const [confirmDelete, setConfirmDelete] = useState({ show: false, fileId: null, type: 'soft' });
+
+  const fileInputRef = useRef(null);
+  const emptyImageRef = useRef(null);
+
+  useEffect(() => {
+    const handleMM = (e) => { if (dragState.type === 'file') setMousePos({ x: e.clientX, y: e.clientY }); };
+    window.addEventListener('mousemove', handleMM); return () => window.removeEventListener('mousemove', handleMM);
+  }, [dragState.type]);
+
+  useEffect(() => {
+    const img = new Image(); img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'; emptyImageRef.current = img;
+    initDB().then(database => {
+      setDb(database);
+      const tx = database.transaction([STORE_CATS, STORE_FILES], 'readonly');
+      tx.objectStore(STORE_CATS).getAll().onsuccess = (e) => {
+        const cats = e.target.result.sort((a, b) => (a.order || 0) - (b.order || 0));
+        if (cats.length === 0) {
+          const defaultCat = { id: 'default-cat-' + Date.now(), name: '常用文档', order: 0 };
+          database.transaction(STORE_CATS, 'readwrite').objectStore(STORE_CATS).put(defaultCat);
+          setCategories([defaultCat]);
+        } else { setCategories(cats); }
+      };
+      tx.objectStore(STORE_FILES).getAll().onsuccess = (e) => { 
+        setFiles(e.target.result.sort((a, b) => (a.order || 0) - (b.order || 0))); 
+      };
+    });
+  }, []);
+
+  const saveToDB = (store, data) => { if (!db) return; const tx = db.transaction(store, 'readwrite'); tx.objectStore(store).put(data); };
+  const notify = (msg) => { setNotification(msg); setTimeout(() => setNotification(null), 3000); };
+
+  const handleFileUpload = (e) => {
+    const uploaded = Array.from(e.target.files);
+    uploaded.forEach((file, index) => {
+      const reader = new FileReader(); const ext = file.name.split('.').pop().toLowerCase(); const isText = ['txt', 'md', 'js', 'html', 'css', 'py', 'json'].includes(ext);
+      reader.onload = (event) => {
+        const newFile = { id: 'file-' + crypto.randomUUID(), name: file.name, size: (file.size / 1024).toFixed(1) + ' KB', content: event.target.result, category: (activeCategory === '全部' || activeCategory === '回收站') ? (categories[0]?.name || '默认') : activeCategory, type: ext, mimeType: file.type, order: Date.now() + index, lastModified: file.lastModified, createdAt: Date.now(), isTrash: false };
+        setFiles(prev => [...prev, newFile]); saveToDB(STORE_FILES, newFile);
+      };
+      if (isText) reader.readAsText(file); else reader.readAsDataURL(file); 
+    });
+  };
+
+  const handleRenameFile = (file) => {
+    if (!editFileName.trim()) { setEditingFileId(null); return; }
+    const updated = files.map(f => f.id === file.id ? { ...f, name: editFileName.trim() } : f);
+    setFiles(updated); saveToDB(STORE_FILES, updated.find(f => f.id === file.id)); setEditingFileId(null);
+  };
+
+  const handleRenameCategory = (cat) => {
+    const newName = editCatName.trim(); if (!newName || newName === cat.name) { setEditingCatId(null); return; }
+    const oldName = cat.name; const updatedCats = categories.map(c => c.id === cat.id ? { ...c, name: newName } : c);
+    setCategories(updatedCats); saveToDB(STORE_CATS, updatedCats.find(c => c.id === cat.id));
+    const updatedFiles = files.map(f => f.category === oldName ? { ...f, category: newName } : f);
+    setFiles(updatedFiles); updatedFiles.forEach(f => { if (f.category === newName) saveToDB(STORE_FILES, f); });
+    if (activeCategory === oldName) setActiveCategory(newName); setEditingCatId(null);
+  };
+
+  const handleDeleteCategory = (catId, catName) => {
+    const remainingCats = categories.filter(c => c.id !== catId);
+    setCategories(remainingCats);
+    db.transaction(STORE_CATS, 'readwrite').objectStore(STORE_CATS).delete(catId);
+    const fallbackCatName = remainingCats.length > 0 ? remainingCats[0].name : "常用文档";
+    const updatedFiles = files.map(f => {
+      if (f.category === catName) {
+        const updated = { ...f, category: fallbackCatName };
+        saveToDB(STORE_FILES, updated);
+        return updated;
+      }
+      return f;
+    });
+    setFiles(updatedFiles);
+    if (activeCategory === catName) setActiveCategory('全部');
+    notify(`分类已移除，文件已归档至：${fallbackCatName}`);
+  };
+
+  // 核心逻辑：文件软删除（进入回收站）/ 物理删除
+  const executeFileDelete = () => {
+    const { fileId, type } = confirmDelete;
+    if (type === 'soft') {
+      const updated = files.map(f => f.id === fileId ? { ...f, isTrash: true } : f);
+      setFiles(updated);
+      const target = updated.find(f => f.id === fileId);
+      saveToDB(STORE_FILES, target);
+      notify("已移至回收站");
+    } else {
+      db.transaction(STORE_FILES, 'readwrite').objectStore(STORE_FILES).delete(fileId);
+      setFiles(prev => prev.filter(f => f.id !== fileId));
+      notify("文件已彻底删除");
+    }
+    setConfirmDelete({ show: false, fileId: null, type: 'soft' });
+  };
+
+  // 核心逻辑：文件恢复
+  const handleRestoreFile = (fileId) => {
+    const updated = files.map(f => f.id === fileId ? { ...f, isTrash: false } : f);
+    setFiles(updated);
+    saveToDB(STORE_FILES, updated.find(f => f.id === fileId));
+    notify("文件已恢复");
+  };
+
+  const handleDownloadFile = (file) => {
+    const link = document.createElement('a');
+    link.href = file.content; link.download = file.name;
+    document.body.appendChild(link); link.click(); document.body.removeChild(link);
+  };
+
+  const onDragStart = (e, type, id) => { if (emptyImageRef.current) e.dataTransfer.setDragImage(emptyImageRef.current, 0, 0); setDragState({ type, id }); };
+
+  const handleDropOnCategory = (e, targetCat) => {
+    e.preventDefault();
+    if (dragState.type === "file") {
+      const fToM = files.find(f => f.id === dragState.id);
+      if (fToM.category === targetCat.name) { setDragState({ type: null, id: null }); setDropTargetCat(null); return; }
+      const updated = files.map(f => { if (f.id === dragState.id) { const u = { ...f, category: targetCat.name, isTrash: false }; saveToDB(STORE_FILES, u); return u; } return f; });
+      setFiles(updated); notify(`已移动至 ${targetCat.name}`);
+    } else if (dragState.type === "category" && targetCat.id !== dragState.id) {
+      const oldIdx = categories.findIndex(c => c.id === dragState.id); const newIdx = categories.findIndex(c => c.id === targetCat.id);
+      const nCats = [...categories]; const [moved] = nCats.splice(oldIdx, 1); nCats.splice(newIdx, 0, moved);
+      const sorted = nCats.map((c, i) => ({ ...c, order: i })); setCategories(sorted); sorted.forEach(c => saveToDB(STORE_CATS, c));
+    }
+    setDragState({ type: null, id: null }); setDropTargetCat(null);
+  };
+
+  const handleDropOnFile = (e, targetFileId) => {
+    e.preventDefault();
+    if (dragState.type === "file" && dragState.id !== targetFileId) {
+      const oldIdx = files.findIndex(f => f.id === dragState.id); const newIdx = files.findIndex(f => f.id === targetFileId);
+      const nFiles = [...files]; const [moved] = nFiles.splice(oldIdx, 1); nFiles.splice(newIdx, 0, moved);
+      const sorted = nFiles.map((f, i) => ({ ...f, order: i })); setFiles(sorted); sorted.forEach(f => saveToDB(STORE_FILES, f));
+    }
+    setDragState({ type: null, id: null }); setDropTargetFile(null);
+  };
+
+  const handleConfirmAddCategory = () => {
+    const name = newCatName.trim(); if (!name) { setIsAddingCategory(false); return; }
+    if (categories.some(c => c.name === name)) { notify("分类名称已存在"); return; }
+    const nCat = { id: 'cat-' + Date.now(), name, order: categories.length };
+    setCategories([...categories, nCat]); saveToDB(STORE_CATS, nCat); setIsAddingCategory(false); setNewCatName('');
+  };
+
+  const handleCopyContent = (text) => {
+    const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); setHasCopied(true); notify("已复制"); setTimeout(() => setHasCopied(false), 2000); } catch (err) { notify("复制失败"); }
+    document.body.removeChild(ta);
+  };
+
+  const filteredFiles = useMemo(() => {
+    let res = [...files].sort((a, b) => (a.order || 0) - (b.order || 0));
+    // 分类筛选逻辑
+    if (activeCategory === '回收站') {
+      res = res.filter(f => f.isTrash === true);
+    } else if (activeCategory === '全部') {
+      res = res.filter(f => f.isTrash !== true);
+    } else {
+      res = res.filter(f => f.category === activeCategory && f.isTrash !== true);
+    }
+    if (searchQuery) res = res.filter(f => f.name.toLowerCase().includes(searchQuery.toLowerCase()));
+    return res;
+  }, [files, activeCategory, searchQuery]);
+
+  const activeColor = useMemo(() => generateColorFromName(activeCategory), [activeCategory]);
+
+  const PreviewContent = ({ file }) => {
+    const { type } = getFileTypeInfo(file.name);
+    if (type === 'image') return <div className="flex justify-center p-4"><img src={file.content} className="max-w-full rounded-[32px] shadow-2xl border-4 border-white" /></div>;
+    if (type === 'video') return <video controls src={file.content} className="w-full rounded-[32px]" />;
+    if (type === 'audio') return <div className="py-24 flex flex-col items-center"><Music size={64} className="text-indigo-400 mb-8"/><audio controls src={file.content} className="w-full max-w-md" /></div>;
+    return <pre className="font-mono text-[14px] p-10 bg-white/60 backdrop-blur-md rounded-[40px] border border-white/60 overflow-auto leading-relaxed shadow-inner select-text">{typeof file.content === 'string' && !file.content.startsWith('data:') ? file.content : '二进制内容。'}</pre>;
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f4f7fa] text-slate-900 select-none pb-20 font-sans">
+      <input type="file" ref={fileInputRef} className="hidden" multiple onChange={handleFileUpload} />
+      <DragFollower activeDragFile={dragState.type === 'file' ? files.find(f => f.id === dragState.id) : null} mousePos={mousePos} />
+
+      <nav className="sticky top-0 z-[200] bg-white/70 backdrop-blur-2xl border-b border-white/40 px-8 py-5 flex items-center justify-between gap-10">
+        <div className="flex items-center gap-5 cursor-pointer" onClick={() => setActiveCategory('全部')}>
+          <PremiumLogo colorData={activeColor} size={48} />
+          <span className="text-2xl font-black tracking-tighter bg-clip-text text-transparent bg-gradient-to-br from-slate-900 to-slate-400">FlexiStore</span>
+        </div>
+        <div className="flex-1 max-w-2xl relative">
+          <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+          <input type="text" placeholder="搜索文件..." className="w-full pl-14 pr-6 py-4 bg-slate-200/40 rounded-[24px] outline-none border border-transparent focus:border-white focus:bg-white/80 transition-all font-bold shadow-inner" value={searchQuery} onChange={e => setSearchQuery(e.target.value)}/>
+        </div>
+        <button onClick={() => fileInputRef.current.click()} className="bg-slate-900 hover:bg-black text-white px-8 py-4 rounded-[22px] font-black text-sm transition-all shadow-xl flex items-center gap-2">
+          <Plus size={20} /> 导入文件
+        </button>
+      </nav>
+
+      <main className="max-w-[1440px] mx-auto p-10 grid grid-cols-12 gap-8 lg:gap-10">
+        <aside className="col-span-3 lg:col-span-2.5 space-y-10 min-w-[220px] max-w-[280px] sticky top-32 h-fit z-[100]">
+          <div>
+            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] px-4 mb-4 opacity-60">分类目录</h3>
+            <div className="space-y-2 overflow-y-auto max-h-[60vh] pr-2 custom-scrollbar mb-4">
+              <motion.button key="cat-all-btn" onClick={() => setActiveCategory('全部')} className={`w-full flex items-center gap-3 px-3 py-3 rounded-[20px] font-black transition-all relative overflow-hidden ${activeCategory === '全部' ? 'bg-white text-slate-900 shadow-[0_15px_30px_-10px_rgba(0,0,0,0.08)]' : 'text-slate-500 hover:bg-white/50'}`}>
+                <CategoryAvatar name="全部" isActive={activeCategory === '全部'} isHovered={hoveredCatId === 'all'} />
+                <span className="text-[14px] font-bold z-10 flex-1 text-left">全部文件</span>
+                {activeCategory === '全部' && ( <motion.div layoutId="activeIndicator" className="absolute right-3 w-1.5 h-1.5 rounded-full bg-slate-400" /> )}
+              </motion.button>
+              
+              <AnimatePresence mode="popLayout" initial={false}>
+                {categories.map((cat) => {
+                  const catColor = generateColorFromName(cat.name); const isActive = activeCategory === cat.name; const isHovered = hoveredCatId === cat.id; const isBeingDropped = dropTargetCat === cat.id; const isEditing = editingCatId === cat.id;
+                  return (
+                    <motion.div layout key={cat.id} draggable={!isEditing} onDragStart={(e) => onDragStart(e, 'category', cat.id)} onDragOver={(e) => { e.preventDefault(); setDropTargetCat(cat.id); }} onDragLeave={() => setDropTargetCat(null)} onDrop={(e) => handleDropOnCategory(e, cat)} onMouseEnter={() => setHoveredCatId(cat.id)} onMouseLeave={() => setHoveredCatId(null)} animate={{ scale: isBeingDropped ? 1.05 : 1, x: isBeingDropped ? 8 : 0 }} className="relative group rounded-[20px]">
+                      <motion.div layout onClick={() => !isEditing && setActiveCategory(cat.name)} animate={{ boxShadow: isEditing ? `0 20px 40px -10px ${catColor.glow}, 0 0 0 2px ${catColor.main}` : (isBeingDropped ? `0 0 25px ${catColor.glow}` : (isActive ? `0 15px 30px -10px rgba(0,0,0,0.08)` : "none")), backgroundColor: (isEditing || isActive || isBeingDropped) ? "#ffffff" : "transparent" }} className={`w-full flex items-center gap-2.5 px-3 py-3 rounded-[20px] font-black transition-all cursor-pointer relative overflow-hidden`}>
+                        <CategoryAvatar name={cat.name} isActive={isActive} isHovered={isHovered || isBeingDropped} />
+                        {(isHovered || isBeingDropped || isEditing) && !isActive && ( <div className="absolute inset-0 opacity-[0.05] pointer-events-none" style={{ background: catColor.liquid }} /> )}
+                        {isEditing ? (
+                          <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} className="flex-1 flex items-center pr-10">
+                            <input autoFocus className="w-full bg-slate-50/50 rounded-xl px-2.5 py-1.5 font-bold text-slate-800 outline-none text-[14px] shadow-inner ring-1 ring-slate-100" value={editCatName} onChange={(e) => setEditCatName(e.target.value)} onBlur={() => handleRenameCategory(cat)} onKeyDown={(e) => e.key === 'Enter' && handleRenameCategory(cat)} onClick={(e) => e.stopPropagation()}/>
+                            <div className="absolute right-3 flex items-center"><Check size={16} className="text-emerald-500 animate-pulse" /></div>
+                          </motion.div>
+                        ) : (
+                          <>
+                            <ScrollingText text={cat.name} isHovered={isHovered} className="flex-1 mx-0.5" fontSize="14px" />
+                            <div className={`flex items-center shrink-0 absolute right-2.5 transition-all duration-300 z-[110] ${isHovered && !isEditing ? 'opacity-100 translate-x-0 scale-100' : 'opacity-0 translate-x-4 scale-90 pointer-events-none'}`}>
+                              <div className="flex items-center gap-0.5 bg-white/95 backdrop-blur-md p-1 rounded-2xl shadow-xl border border-slate-100 scale-90">
+                                  <ActionBtn onClick={() => { setEditingCatId(cat.id); setEditCatName(cat.name); }} icon={Pencil} size={12} colorClass="text-slate-400 hover:text-indigo-600 hover:bg-indigo-50"/>
+                                  <ActionBtn onClick={() => handleDeleteCategory(cat.id, cat.name)} icon={Trash2} size={12} colorClass="text-rose-300 hover:text-rose-500 hover:bg-rose-50"/>
+                              </div>
+                            </div>
+                            {isActive && !isEditing && ( <motion.div layoutId="activeIndicator" className="absolute right-2.5 w-1.5 h-1.5 rounded-full" style={{ backgroundColor: catColor.main }} /> )}
+                          </>
+                        )}
+                      </motion.div>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </div>
+
+            {/* 回收站入口 */}
+            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] px-4 mb-4 opacity-60">其他</h3>
+            <div className="space-y-2">
+                <motion.button onClick={() => setActiveCategory('回收站')} className={`w-full flex items-center gap-3 px-3 py-3 rounded-[20px] font-black transition-all relative overflow-hidden ${activeCategory === '回收站' ? 'bg-white text-rose-600 shadow-[0_15px_30px_-10px_rgba(239,68,68,0.15)]' : 'text-slate-500 hover:bg-rose-50/50'}`}>
+                    <CategoryAvatar name="回收站" isActive={activeCategory === '回收站'} isHovered={hoveredCatId === 'trash'} />
+                    <span className="text-[14px] font-bold z-10 flex-1 text-left">回收站</span>
+                    {activeCategory === '回收站' && ( <motion.div layoutId="activeIndicator" className="absolute right-3 w-1.5 h-1.5 rounded-full bg-rose-400" /> )}
+                </motion.button>
+            </div>
+
+            <div className="mt-8 flex flex-col gap-2">
+                <button onClick={() => { setIsAddingCategory(!isAddingCategory); if(!isAddingCategory) setNewCatName(''); }} className={`w-full flex items-center justify-center gap-1.5 py-4 border-2 border-dashed rounded-[20px] font-black text-[12px] transition-all ${isAddingCategory ? 'border-indigo-500 text-indigo-500 bg-indigo-50 shadow-inner' : 'border-slate-200 text-slate-400 hover:border-indigo-300 hover:text-indigo-500 hover:bg-white/40'}`}>
+                  {isAddingCategory ? <X size={16} /> : <Plus size={16} />} {isAddingCategory ? '取消新建' : '新建'}
+                </button>
+                <AnimatePresence>
+                  {isAddingCategory && (
+                    <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+                      <div className="p-4 bg-white rounded-[24px] shadow-xl border border-indigo-100/50 flex flex-col gap-3">
+                        <input autoFocus placeholder="分类名称..." className="w-full px-4 py-3 bg-slate-50 rounded-xl font-bold text-sm outline-none shadow-inner" value={newCatName} onChange={e => setNewCatName(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleConfirmAddCategory()} />
+                        <div className="flex gap-2">
+                          <button onClick={handleConfirmAddCategory} className="flex-1 bg-slate-900 text-white py-2.5 rounded-xl font-black text-xs shadow-lg">确定</button>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+            </div>
+          </div>
+        </aside>
+
+        <section className="col-span-9 lg:col-span-9.5 z-[10]">
+          <div className="flex items-center justify-between mb-8 pl-2">
+            <div className="flex items-center gap-6">
+              <motion.div animate={{ boxShadow: [`0 0 10px ${activeColor.glow}`, `0 0 25px ${activeColor.glow}`] }} transition={{ duration: 3, repeat: Infinity }} className="w-3 h-12 rounded-full relative overflow-hidden" style={{ background: activeCategory === '回收站' ? 'linear-gradient(to bottom, #f87171, #ef4444)' : activeColor.liquid }}>
+                <div className="absolute inset-0 bg-gradient-to-b from-white/40 to-transparent" />
+              </motion.div>
+              <div>
+                <motion.h2 key={`title-${activeCategory}`} initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} className="text-4xl font-black tracking-tighter text-slate-900">{activeCategory}</motion.h2>
+                <p className="text-slate-400 font-bold mt-1 text-[13px]">{activeCategory === '回收站' ? '这些文件已被删除，你可以恢复它们或彻底清除。' : `存放文件：${filteredFiles.length} 项`}</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4">
+            <LayoutGroup>
+              <AnimatePresence mode="popLayout" initial={false}>
+                {filteredFiles.length > 0 ? filteredFiles.map((file) => {
+                  const info = getFileTypeInfo(file.name); const catColor = generateColorFromName(file.category);
+                  return (
+                    <motion.div key={file.id} layout draggable={editingFileId !== file.id} onDragStart={(e) => onDragStart(e, 'file', file.id)} onDragOver={(e) => { e.preventDefault(); setDropTargetFile(file.id); }} onDragLeave={() => setDropTargetFile(null)} onDrop={(e) => handleDropOnFile(e, file.id)} onMouseEnter={() => setHoveredFileId(file.id)} onMouseLeave={() => setHoveredFileId(null)} onDoubleClick={() => setViewingFile(file)} initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: dragState.id === file.id ? 0.2 : 1, scale: dropTargetFile === file.id ? 1.02 : 1 }} exit={{ opacity: 0, scale: 0.95 }} whileHover={{ y: -3 }} className="group relative p-5 bg-white/80 backdrop-blur-xl rounded-[28px] border border-white flex items-center justify-between shadow-sm hover:shadow-lg transition-all cursor-pointer overflow-visible">
+                      <FluidIndicator colorData={file.isTrash ? { liquid: 'linear-gradient(135deg, #f87171, #ef4444)', glow: 'rgba(239, 68, 68, 0.2)' } : catColor} />
+                      <div className="flex items-center gap-5 flex-1 min-w-0 pl-8 pr-40">
+                        <div className={`w-12 h-12 rounded-xl flex items-center justify-center group-hover:rotate-[5deg] transition-all shadow-inner shrink-0 ${info.color}`} style={{ backgroundColor: file.isTrash ? '#fef2f2' : catColor.light }}><info.icon size={22} /></div>
+                        <div className="flex-1 min-w-0">
+                          {editingFileId === file.id ? (
+                            <input autoFocus className="w-full bg-slate-100 border-2 border-indigo-300 rounded-lg px-3 py-1 font-bold outline-none text-sm" value={editFileName} onChange={(e) => setEditFileName(e.target.value)} onBlur={() => handleRenameFile(file)} onKeyDown={(e) => e.key === 'Enter' && handleRenameFile(file)}/>
+                          ) : (
+                            <div className="flex flex-col min-w-0">
+                              <ScrollingText text={file.name} isHovered={hoveredFileId === file.id} className="w-full" fontSize="16px" />
+                              <div className="flex items-center gap-2.5 mt-1 overflow-hidden text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                                 <span className="shrink-0">{file.type}</span>
+                                 <span className="w-1 h-1 rounded-full bg-slate-200 shrink-0"></span>
+                                 <span className="shrink-0">{file.size}</span>
+                                 <span className="w-1 h-1 rounded-full bg-slate-200 shrink-0"></span>
+                                 <span className="shrink-0">{formatExactTime(file.createdAt)}</span>
+                                 {!file.isTrash && activeCategory === '全部' && (
+                                   <button onClick={(e) => { e.stopPropagation(); setActiveCategory(file.category); }} className="ml-1 flex-shrink-0 flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[9px] font-black text-white shadow-md transition-all" style={{ background: catColor.liquid }}>
+                                     <Tag size={9} strokeWidth={3}/><span>{file.category}</span>
+                                   </button>
+                                 )}
+                                 {file.isTrash && (
+                                   <span className="ml-1 px-2.5 py-0.5 rounded-full text-[9px] font-black bg-rose-500 text-white shadow-sm flex items-center gap-1"><Trash2 size={8}/>已标记删除</span>
+                                 )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className={`flex items-center gap-1 absolute right-5 transition-all duration-300 z-[120] ${hoveredFileId === file.id ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-3 pointer-events-none'}`}>
+                        <div className="flex items-center gap-1 bg-white/95 backdrop-blur-md p-1 rounded-[18px] shadow-xl border border-white/80 scale-90">
+                            {!file.isTrash ? (
+                                <>
+                                    <ActionBtn onClick={() => { setEditingFileId(file.id); setEditFileName(file.name); }} icon={Pencil} size={14} colorClass="text-slate-400 hover:text-indigo-600"/>
+                                    <ActionBtn onClick={() => setViewingFile(file)} icon={ExternalLink} size={14} colorClass="text-slate-400 hover:text-blue-600"/>
+                                    <ActionBtn onClick={() => handleDownloadFile(file)} icon={Download} size={14} colorClass="text-slate-400 hover:text-emerald-600"/>
+                                    <ActionBtn onClick={() => setConfirmDelete({ show: true, fileId: file.id, type: 'soft' })} icon={Trash2} size={14} colorClass="text-rose-300 hover:text-rose-500"/>
+                                </>
+                            ) : (
+                                <>
+                                    <ActionBtn onClick={() => handleRestoreFile(file.id)} icon={Undo2} size={14} colorClass="text-emerald-400 hover:text-emerald-600"/>
+                                    <ActionBtn onClick={() => setConfirmDelete({ show: true, fileId: file.id, type: 'hard' })} icon={Trash2} size={14} colorClass="text-rose-400 hover:text-rose-600"/>
+                                </>
+                            )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  );
+                }) : <div className="py-24 flex flex-col items-center text-slate-300 opacity-40"><FileIcon size={64}/><p className="mt-4 font-black uppercase tracking-widest text-[12px]">{activeCategory === '回收站' ? '回收站暂无内容' : '这里还没有文件'}</p></div>}
+              </AnimatePresence>
+            </LayoutGroup>
+          </div>
+        </section>
+      </main>
+
+      <AnimatePresence>
+        {/* 确认删除弹窗 */}
+        {confirmDelete.show && (
+            <div className="fixed inset-0 z-[2000] flex items-center justify-center p-6">
+                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={() => setConfirmDelete({ show: false, fileId: null, type: 'soft' })} />
+                <motion.div variants={modalVariants} initial="hidden" animate="visible" exit="exit" className="relative bg-white rounded-[32px] p-8 w-full max-w-sm shadow-2xl overflow-hidden">
+                    <div className="flex flex-col items-center text-center">
+                        <div className="w-16 h-16 rounded-full bg-rose-50 flex items-center justify-center text-rose-500 mb-6">
+                            <AlertCircle size={32} />
+                        </div>
+                        <h3 className="text-xl font-black text-slate-800 mb-2">确认删除？</h3>
+                        <p className="text-slate-500 text-sm font-bold leading-relaxed mb-8 px-4">
+                            {confirmDelete.type === 'soft' 
+                                ? "文件将移至回收站。你随时可以在回收站内找回它。" 
+                                : "此操作将永久抹除文件，无法撤销！请确认是否继续。"}
+                        </p>
+                        <div className="flex gap-3 w-full">
+                            <button onClick={() => setConfirmDelete({ show: false, fileId: null, type: 'soft' })} className="flex-1 py-3.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-2xl font-black text-sm transition-all border border-slate-100">取消</button>
+                            <button onClick={executeFileDelete} className="flex-1 py-3.5 bg-rose-500 hover:bg-rose-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-rose-200 transition-all">确认删除</button>
+                        </div>
+                    </div>
+                    {/* 装饰性背景 */}
+                    <div className="absolute -top-10 -right-10 w-32 h-32 bg-rose-50 rounded-full blur-3xl opacity-50 pointer-events-none" />
+                </motion.div>
+            </div>
+        )}
+
+        {viewingFile && (
+          <div className="fixed inset-0 z-[1000] flex items-center justify-center p-6 md:p-12">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-slate-900/60 backdrop-blur-2xl" onClick={() => setViewingFile(null)} />
+            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} className="relative bg-white/95 backdrop-blur rounded-[40px] w-full max-w-7xl h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-white">
+              <div className="p-10 flex items-center justify-between border-b border-slate-100 bg-white/40">
+                <div className="flex items-center gap-6 flex-1 min-w-0">
+                  <div className="w-16 h-16 rounded-[24px] flex items-center justify-center text-white text-2xl font-black shadow-2xl shrink-0" style={{ background: generateColorFromName(viewingFile.category).liquid }}>
+                    <span>{viewingFile.name.charAt(0).toUpperCase()}</span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="text-3xl font-black text-slate-800 tracking-tight truncate">{viewingFile.name}</h3>
+                    <div className="flex gap-3 mt-2 items-center">
+                      <span className="text-[13px] font-black uppercase px-3 py-1 rounded-full text-white shadow-lg shrink-0" style={{ background: generateColorFromName(viewingFile.category).liquid }}>{viewingFile.category}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex gap-4">
+                  {typeof viewingFile.content === 'string' && !viewingFile.content.startsWith('data:') && (
+                    <button onClick={() => handleCopyContent(viewingFile.content)} className={`px-6 py-3.5 rounded-2xl font-black text-sm transition-all shadow-lg ${hasCopied ? 'bg-emerald-500 text-white' : 'bg-white text-slate-700 border border-slate-200'}`}>
+                      {hasCopied ? <Check size={18} /> : <Copy size={18} />} {hasCopied ? '已复制' : '复制内容'}
+                    </button>
+                  )}
+                  <button onClick={() => setViewingFile(null)} className="p-4 bg-slate-100 hover:bg-rose-50 hover:text-rose-500 rounded-full transition-all shadow-inner"><X className="w-8 h-8"/></button>
+                </div>
+              </div>
+              <div className="flex-1 p-12 overflow-auto bg-[#fafbfc]/50 custom-scrollbar"><PreviewContent file={viewingFile} /></div>
+            </motion.div>
+          </div>
+        )}
+        {notification && (
+          <motion.div initial={{ y: 100, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 100, opacity: 0 }} className="fixed bottom-12 left-1/2 -translate-x-1/2 z-[2000] bg-slate-900/90 backdrop-blur-xl text-white px-10 py-5 rounded-[22px] font-black shadow-2xl flex items-center gap-4 border border-white/10">
+            <Sparkles size={16} className="text-indigo-400"/> {notification}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <style>{`
+        .custom-scrollbar::-webkit-scrollbar { width: 5px; height: 5px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 20px; }
+        body { background-color: #f4f7fa; overflow-x: hidden; }
+        ::selection { background: rgba(99, 102, 241, 0.2); }
+      `}</style>
+    </div>
+  );
+};
+
+export default App;
